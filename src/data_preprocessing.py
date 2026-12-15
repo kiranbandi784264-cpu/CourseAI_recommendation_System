@@ -115,8 +115,8 @@ def preprocess_data(raw_dir='data/raw', cleaned_dir='data/cleaned'):
             train_list.append(sorted_group)
             continue
             
-        n_eval = max(1, math.ceil(n_total * 0.1))
-        n_test = max(1, math.ceil(n_total * 0.1))
+        n_eval = max(1, round(n_total * 0.1))
+        n_test = max(1, round(n_total * 0.1))
         n_train = n_total - n_eval - n_test
         
         train_list.append(sorted_group.iloc[:n_train])

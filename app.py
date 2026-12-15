@@ -8,6 +8,8 @@ from werkzeug.security import generate_password_hash, check_password_hash
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 # Pipeline imported lazily inside the route to avoid heavy torch import on startup
+# Job-Skills per-job scorer imported at top (lightweight, no torch)
+from src.models.job_recommendation import get_job_scores
 
 app = Flask(__name__, template_folder='templates', static_folder='static')
 app.secret_key = os.environ.get('SECRET_KEY', 'courseai-secret-key-2026-change-in-prod')
@@ -97,28 +99,40 @@ def recommend():
     model_name = request.args.get('model', 'hybrid')
     
     file_map = {
-        'hybrid': 'scoring_matrix_hybrid.csv',
-        'ubcf': 'scoring_matrix_ubcf.csv',
-        'content': 'scoring_matrix_content_based.csv',
+        'hybrid':   'scoring_matrix_hybrid.csv',
+        'ubcf':     'scoring_matrix_ubcf.csv',
+        'content':  'scoring_matrix_content_based.csv',
         'lightgcn': 'scoring_matrix_lightgcn.csv',
-        'ncf': 'scoring_matrix_ncf.csv',
-        'item': 'scoring_matrix_item_based_cf.csv',
-        'jobs': 'scoring_matrix_jobs.csv',
-        'implicit': 'scoring_matrix_implicit.csv'
+        'ncf':      'scoring_matrix_ncf.csv',
+        'item':     'scoring_matrix_item_based_cf.csv',
+        'jobs':     'scoring_matrix_jobs.csv',          # default fallback
+        'implicit': 'scoring_matrix_implicit.csv',      # TruncatedSVD (not LightFM)
     }
+
+    # ── Job-Skills: use per-job matrix so the UI job dropdown is honoured ──
+    if model_name == 'jobs':
+        job_scores = get_job_scores(user, job, cleaned_dir=CLEANED_DIR, score_dir=SCORE_DIR)
+        if job_scores is not None:
+            user_scores = job_scores.head(10)
+        else:
+            # Pipeline not yet run; fall through to generic matrix load
+            matrix_file = os.path.join(SCORE_DIR, file_map['jobs'])
+            if not os.path.exists(matrix_file):
+                return jsonify({'error': 'Job scoring matrices not found. Run pipeline first.', 'recommendations': []})
+            score_df = pd.read_csv(matrix_file, index_col=0)
+            if user not in score_df.index:
+                user = score_df.index[0]
+            user_scores = score_df.loc[user].sort_values(ascending=False).head(10)
+    else:
+        matrix_file = os.path.join(SCORE_DIR, file_map.get(model_name, 'scoring_matrix_hybrid.csv'))
+        if not os.path.exists(matrix_file):
+            return jsonify({'error': f'Scoring matrix for model {model_name} not found. Run pipeline first.', 'recommendations': []})
+        score_df = pd.read_csv(matrix_file, index_col=0)
+        if user not in score_df.index:
+            user = score_df.index[0]
+        user_scores = score_df.loc[user].sort_values(ascending=False).head(10)
     
-    matrix_file = os.path.join(SCORE_DIR, file_map.get(model_name, 'scoring_matrix_hybrid.csv'))
-    
-    if not os.path.exists(matrix_file):
-        return jsonify({'error': f'Scoring matrix for model {model_name} not found. Run pipeline first.', 'recommendations': []})
-        
-    score_df = pd.read_csv(matrix_file, index_col=0)
-    
-    if user not in score_df.index:
-        user = score_df.index[0]
-        
-    user_scores = score_df.loc[user].sort_values(ascending=False).head(10)
-    
+    # ─── Build recommendations list ───────────────────────────────────────────
     courses_file = os.path.join(CLEANED_DIR, 'final_users_courses.csv')
     if os.path.exists(courses_file):
         courses_df = pd.read_csv(courses_file).drop_duplicates(subset=['Course Name'])

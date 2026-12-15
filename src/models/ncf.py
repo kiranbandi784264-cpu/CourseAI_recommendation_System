@@ -1,11 +1,12 @@
 import os
+import math
 import torch
 import torch.nn as nn
 import pandas as pd
 import numpy as np
 
 class NeuMF(nn.Module):
-    def __init__(self, num_users, num_items, latent_dim_mf=32, latent_dim_mlp=32, mlp_hidden_dims=[64, 32, 16]):
+    def __init__(self, num_users, num_items, latent_dim_mf=16, latent_dim_mlp=16, mlp_hidden_dims=[32, 16]):
         super(NeuMF, self).__init__()
         self.user_embed_mf = nn.Embedding(num_users, latent_dim_mf)
         self.item_embed_mf = nn.Embedding(num_items, latent_dim_mf)
@@ -40,9 +41,12 @@ class NeuMF(nn.Module):
         logits = self.prediction_layer(combined)
         return self.sigmoid(logits)
 
-def train_ncf(cleaned_dir='data/cleaned', out_dir='data/score_matrices', epochs=15):
+def train_ncf(cleaned_dir='data/cleaned', out_dir='data/score_matrices', epochs=30, neg_ratio=4, seed=42):
     os.makedirs(out_dir, exist_ok=True)
     print("--- Step 5: Training Neural Collaborative Filtering (NCF) ---")
+    torch.manual_seed(seed)
+    np.random.seed(seed)
+    rng = np.random.default_rng(seed)
     
     train_df = pd.read_csv(os.path.join(cleaned_dir, 'train.csv'))
     full_df = pd.read_csv(os.path.join(cleaned_dir, 'final_users_courses.csv'))
@@ -56,19 +60,42 @@ def train_ncf(cleaned_dir='data/cleaned', out_dir='data/score_matrices', epochs=
     n_users = len(all_users)
     n_items = len(all_courses)
     
-    u_idx = torch.tensor([user2id[u] for u in train_df['Reviewer'] if u in user2id], dtype=torch.long)
-    i_idx = torch.tensor([item2id[c] for c in train_df['Course Name'] if c in item2id], dtype=torch.long)
-    ratings = torch.tensor((train_df['Individual Rating'] / 5.0).values, dtype=torch.float32).unsqueeze(1)
+    valid_train = train_df[train_df['Reviewer'].isin(user2id) & train_df['Course Name'].isin(item2id)]
+    pos_u = [user2id[u] for u in valid_train['Reviewer']]
+    pos_i = [item2id[c] for c in valid_train['Course Name']]
+    pos_r = (valid_train['Individual Rating'].values / 5.0).astype(np.float32)
+
+    user_pos_items = {}
+    for u, i in zip(pos_u, pos_i):
+        user_pos_items.setdefault(u, set()).add(i)
     
-    model = NeuMF(n_users, n_items)
+    model = NeuMF(n_users, n_items, latent_dim_mf=16, latent_dim_mlp=16, mlp_hidden_dims=[32, 16])
     criterion = nn.MSELoss()
     optimizer = torch.optim.Adam(model.parameters(), lr=0.005)
     
     model.train()
     for epoch in range(1, epochs + 1):
+        # Sample negative (unobserved) courses: neg_ratio per observed interaction with target 0.0
+        neg_u, neg_i = [], []
+        for u in pos_u:
+            seen_items = user_pos_items[u]
+            sampled = 0
+            while sampled < neg_ratio:
+                cand = int(rng.integers(0, n_items))
+                if cand not in seen_items:
+                    neg_u.append(u)
+                    neg_i.append(cand)
+                    sampled += 1
+        u_idx = torch.tensor(pos_u + neg_u, dtype=torch.long)
+        i_idx = torch.tensor(pos_i + neg_i, dtype=torch.long)
+        targets = torch.tensor(
+            np.concatenate([pos_r, np.zeros(len(neg_u), dtype=np.float32)]),
+            dtype=torch.float32,
+        ).unsqueeze(1)
+
         optimizer.zero_grad()
         preds = model(u_idx, i_idx)
-        loss = criterion(preds, ratings)
+        loss = criterion(preds, targets)
         loss.backward()
         optimizer.step()
         
@@ -89,7 +116,47 @@ def train_ncf(cleaned_dir='data/cleaned', out_dir='data/score_matrices', epochs=
     out_path = os.path.join(out_dir, 'scoring_matrix_ncf.csv')
     score_df.to_csv(out_path)
     print(f"NCF scoring matrix saved to {out_path} (Shape: {score_df.shape})")
-    return score_df
+
+    # --- Evaluate on held-out test set ---
+    test_path = os.path.join(cleaned_dir, 'test.csv')
+    eval_path = os.path.join(cleaned_dir, 'eval.csv')
+    metrics = {}
+    if os.path.exists(test_path):
+        test_df = pd.read_csv(test_path)
+        eval_df = pd.read_csv(eval_path) if os.path.exists(eval_path) else None
+        metrics = _evaluate_top_k(score_df, test_df, train_df, eval_df=eval_df, k=10)
+        print(f"  [NCF]        Precision@10: {metrics['Precision@10']:.4f} | Recall@10: {metrics['Recall@10']:.4f} | NDCG@10: {metrics['NDCG@10']:.4f}")
+    return score_df, metrics
+
+
+def _evaluate_top_k(score_df, test_df, train_df=None, eval_df=None, k=10):
+    """Shared Top-K evaluation used by all models (masks train and validation)."""
+    actuals = test_df.groupby('Reviewer')['Course Name'].agg(set).to_dict()
+    seen = train_df.groupby('Reviewer')['Course Name'].agg(set).to_dict() if train_df is not None else {}
+    if eval_df is not None:
+        for u, courses in eval_df.groupby('Reviewer')['Course Name'].agg(set).items():
+            seen.setdefault(u, set()).update(courses)
+    precisions, recalls, ndcgs = [], [], []
+    for user, actual_set in actuals.items():
+        if user not in score_df.index or not actual_set:
+            continue
+        scores = score_df.loc[user].copy()
+        for c in seen.get(user, set()):
+            if c in scores.index:
+                scores[c] = -1e9
+        recs = scores.sort_values(ascending=False).index[:k].tolist()
+        hits = len(set(recs) & actual_set)
+        precisions.append(hits / float(k))
+        recalls.append(hits / float(len(actual_set)))
+        dcg = sum(1.0 / math.log2(i + 2) for i, item in enumerate(recs) if item in actual_set)
+        idcg = sum(1.0 / math.log2(i + 2) for i in range(min(k, len(actual_set))))
+        ndcgs.append(dcg / (idcg + 1e-9) if idcg > 0 else 0.0)
+    return {
+        'Precision@10': float(np.mean(precisions)) if precisions else 0.0,
+        'Recall@10':    float(np.mean(recalls))    if recalls    else 0.0,
+        'NDCG@10':      float(np.mean(ndcgs))      if ndcgs      else 0.0,
+    }
+
 
 if __name__ == '__main__':
     train_ncf()

@@ -11,12 +11,15 @@ def min_max_normalize(df):
     norm_val = (val - min_v) / (max_v - min_v)
     return pd.DataFrame(norm_val, index=df.index, columns=df.columns)
 
-def evaluate_top_k(hybrid_df, test_df, train_df=None, k=10, mask_train=True):
+def evaluate_top_k(hybrid_df, test_df, train_df=None, eval_df=None, k=10, mask_train=True):
     precisions, recalls, ndcgs, hit_rates = [], [], [], []
     
-    train_taken = {}
+    seen_courses = {}
     if mask_train and train_df is not None:
-        train_taken = train_df.groupby('Reviewer')['Course Name'].agg(set).to_dict()
+        seen_courses = train_df.groupby('Reviewer')['Course Name'].agg(set).to_dict()
+    if mask_train and eval_df is not None:
+        for u, courses in eval_df.groupby('Reviewer')['Course Name'].agg(set).items():
+            seen_courses.setdefault(u, set()).update(courses)
         
     test_grouped = test_df.groupby('Reviewer')
     for user, group in test_grouped:
@@ -27,8 +30,8 @@ def evaluate_top_k(hybrid_df, test_df, train_df=None, k=10, mask_train=True):
             continue
             
         user_scores = hybrid_df.loc[user].copy()
-        if mask_train and user in train_taken:
-            for c in train_taken[user]:
+        if mask_train and user in seen_courses:
+            for c in seen_courses[user]:
                 if c in user_scores.index:
                     user_scores[c] = -1e9
                     
@@ -103,9 +106,11 @@ def train_hybrid_recommendation(cleaned_dir='data/cleaned', score_dir='data/scor
     print(f"Hybrid Recommendation Matrix saved to {out_path} (Ensembled {len(loaded_models)} models)")
     
     train_path = os.path.join(cleaned_dir, 'train.csv')
+    eval_path = os.path.join(cleaned_dir, 'eval.csv')
     train_df = pd.read_csv(train_path) if os.path.exists(train_path) else None
+    eval_df = pd.read_csv(eval_path) if os.path.exists(eval_path) else None
     
-    metrics = evaluate_top_k(hybrid_matrix, test_df, train_df=train_df, k=10, mask_train=True)
+    metrics = evaluate_top_k(hybrid_matrix, test_df, train_df=train_df, eval_df=eval_df, k=10, mask_train=True)
     print("\nHybrid Recommendation Performance Metrics (Top-10 on Held-Out Test Set):")
     for metric_name, val in metrics.items():
         if 'HitRate' in metric_name:

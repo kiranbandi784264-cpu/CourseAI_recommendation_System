@@ -10,7 +10,7 @@ def make_book_link(title, author):
     query = f"{title} {author}"
     return f"https://www.google.com/search?tbm=bks&q={urllib.parse.quote(query)}"
 
-def generate_datasets(raw_dir='data/raw', num_courses=250):
+def generate_datasets(raw_dir='data/raw', num_courses=250, seed=42):
     os.makedirs(raw_dir, exist_ok=True)
     
     courses_file = os.path.join(raw_dir, 'Coursera_courses.csv')
@@ -19,9 +19,9 @@ def generate_datasets(raw_dir='data/raw', num_courses=250):
     job_skills_file = os.path.join(raw_dir, 'job_skills.csv')
     linkedin_jobs_file = os.path.join(raw_dir, 'linkedin_job_postings.csv')
 
-    print(f"Generating expanded synthetic dataset with book links ({num_courses} courses) in: {raw_dir}")
-    random.seed(42)
-    np.random.seed(42)
+    print(f"Generating expanded synthetic dataset with book links ({num_courses} courses, seed={seed}) in: {raw_dir}")
+    random.seed(seed)
+    np.random.seed(seed)
 
     domain_templates = [
         {
@@ -163,7 +163,8 @@ def generate_datasets(raw_dir='data/raw', num_courses=250):
 
     for idx in range(1, num_courses + 1):
         domain_obj = domain_templates[(idx - 1) % len(domain_templates)]
-        base_title = domain_obj["titles"][(idx - 1) % len(domain_obj["titles"])]
+        title_idx = ((idx - 1) // len(domain_templates)) % len(domain_obj["titles"])
+        base_title = domain_obj["titles"][title_idx]
         
         if idx > len(domain_templates) * 4:
             title = f"{base_title} (Advanced Track {idx})"
@@ -217,14 +218,27 @@ def generate_datasets(raw_dir='data/raw', num_courses=250):
 
     num_users = 150
     reviewers = [f"user_{i:03d}" for i in range(1, num_users + 1)]
+    # Diverse review sentiments: strongly positive, mildly positive, neutral/mixed, mildly negative, negative
+    # This ensures VADER produces a real spread of compound scores [-1.0, +1.0] across the dataset.
     review_comments = [
-        "Incredible course! Clear explanation of complex concepts.",
-        "The assignments and real-world projects were top notch.",
-        "Comprehensive syllabus. Helped me transition into my new role.",
-        "Fantastic instructor, great pace, and awesome community support.",
-        "Highly recommended for anyone wanting to master this topic!",
-        "Practical and hands-on. Directly applicable to industry work.",
-        "Great depth of coverage and excellent reference reading material."
+        # Strongly positive (VADER compound ~0.80–0.90)
+        "Incredible course! Absolutely outstanding — clear explanations and excellent projects. Highly recommended!",
+        "Fantastic instructor, great pace, and an amazing community. This completely transformed my career!",
+        "Best course I have ever taken. Practical, hands-on, and directly applicable to real industry work.",
+        "The depth of coverage and curated reference material are superb. A truly world-class learning experience.",
+        # Mildly positive (VADER compound ~0.40–0.65)
+        "Good course overall. The syllabus is solid and helped me transition into my new role fairly well.",
+        "Useful content and reasonable pacing. Some sections could be explained more clearly, but worth it.",
+        "Decent course. The assignments are practical and the instructor knows the topic, though a bit dry.",
+        # Neutral / mixed (VADER compound ~0.0–0.20)
+        "The course covers the basics adequately. Nothing exceptional, but it does what it says.",
+        "Average material. Some modules are very good, others feel rushed and incomplete.",
+        # Mildly negative (VADER compound ~ -0.20 to -0.40)
+        "Disappointing. The content is outdated and the assignments are repetitive and boring.",
+        "Not what I expected. The course description is misleading and the support is poor.",
+        # Negative (VADER compound ~ -0.60 to -0.80)
+        "Terrible experience. Confusing explanations, no feedback on assignments, and a waste of time.",
+        "Very poor quality. The instructor is unclear, the content is shallow, and I regret enrolling."
     ]
 
     reviews_data = []
@@ -234,8 +248,17 @@ def generate_datasets(raw_dir='data/raw', num_courses=250):
         user_courses = random.sample(course_list, random.randint(10, 25))
         for course in user_courses:
             course_id = course[0]
-            rating = random.choices([3, 4, 5], weights=[0.1, 0.3, 0.6])[0]
-            comment = random.choice(review_comments)
+            # Rating distribution aligned with review sentiment: 15% negative (1-2), 25% neutral (3), 35% good (4), 25% excellent (5)
+            rating = random.choices([1, 2, 3, 4, 5], weights=[0.05, 0.10, 0.25, 0.35, 0.25])[0]
+            # Match comment sentiment roughly to rating
+            if rating <= 2:
+                comment = random.choice(review_comments[10:13])  # negative/mildly negative
+            elif rating == 3:
+                comment = random.choice(review_comments[7:10])   # neutral/mixed
+            elif rating == 4:
+                comment = random.choice(review_comments[4:7])    # mildly positive
+            else:
+                comment = random.choice(review_comments[0:4])    # strongly positive
             rev_date = start_date + timedelta(days=random.randint(0, 1000))
             date_str = rev_date.strftime("%b %d, %Y")
 
