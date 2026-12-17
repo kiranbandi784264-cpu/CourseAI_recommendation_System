@@ -691,6 +691,21 @@
         }
         .auth-btn:hover { transform: translateY(-2px); box-shadow: 0 10px 32px rgba(2,132,199,0.5); }
         .auth-btn:disabled { opacity: 0.6; cursor: not-allowed; transform: none; }
+        .auth-demo-btn {
+            width: 100%;
+            padding: 0.8rem;
+            background: rgba(56,189,248,0.1);
+            color: #38bdf8;
+            border: 1px solid rgba(56,189,248,0.35);
+            border-radius: 0.75rem;
+            font-weight: 700;
+            font-size: 0.94rem;
+            cursor: pointer;
+            margin-top: 0.65rem;
+            transition: all 0.25s;
+        }
+        .auth-demo-btn:hover { background: rgba(56,189,248,0.18); border-color: #38bdf8; transform: translateY(-1px); }
+        .auth-demo-btn:disabled { opacity: 0.6; cursor: not-allowed; transform: none; }
         .auth-error {
             background: rgba(251,113,133,0.12);
             border: 1px solid rgba(251,113,133,0.25);
@@ -1376,7 +1391,7 @@
             </div>
         </div>
         <div>
-            <img src="/static/thumbnail.png?v=99" alt="Course Recommendation Thumbnail" class="hero-clipart-img">
+            <img src="/static/thumbnail.png?v=100" alt="Course Recommendation Thumbnail" class="hero-clipart-img">
         </div>
     </div>
 
@@ -2873,6 +2888,29 @@ async function doSignup(e) {
   } catch { errEl.textContent = 'Network error. Please try again.'; errEl.style.display = 'block'; }
   btn.disabled = false; btn.textContent = 'Create Account';
 }
+async function doDemoLogin() {
+  const btn = document.getElementById('demo-login-btn');
+  const errEl = document.getElementById('auth-error-login');
+  if (errEl) errEl.style.display = 'none';
+  if (btn) { btn.disabled = true; btn.textContent = 'Signing in as Demo...'; }
+  try {
+    const res = await fetch('/api/demo-login', { method: 'POST' });
+    const data = await res.json();
+    if (data.success) {
+      unlockApp(data.name, data.email);
+      showToast('Signed in with Demo Account!', '⚡');
+    } else if (errEl) {
+      errEl.textContent = data.message || 'Demo sign in failed.';
+      errEl.style.display = 'block';
+    }
+  } catch {
+    if (errEl) {
+      errEl.textContent = 'Network error. Please try again.';
+      errEl.style.display = 'block';
+    }
+  }
+  if (btn) { btn.disabled = false; btn.textContent = '⚡ Demo Sign In (No Password Needed)'; }
+}
 async function doLogout() {
   await fetch('/api/logout', { method:'POST' });
   document.getElementById('user-dropdown').classList.remove('open');
@@ -2924,6 +2962,7 @@ document.getElementById('auth-overlay').addEventListener('click', function(e) {
         </div>
       </div>
       <button id="login-submit-btn" type="submit" class="auth-btn">Sign In</button>
+      <button id="demo-login-btn" type="button" class="auth-demo-btn" onclick="doDemoLogin()">⚡ Demo Sign In (No Password Needed)</button>
       <div class="auth-divider">Don't have an account? <span style="color:#38bdf8; cursor:pointer; font-weight:700;" onclick="switchAuthTab('signup')">Create one free →</span></div>
     </form>
     <!-- Signup Form -->

@@ -338,6 +338,18 @@ def login():
     return jsonify({'success': True, 'name': user['name'], 'email': email})
 
 
+DEMO_USER_NAME = 'Demo Learner'
+DEMO_USER_EMAIL = 'demo@courseai.app'
+
+
+@app.route('/api/demo-login', methods=['POST'])
+def demo_login():
+    """Sign in immediately with the built-in CourseAI demo learner account."""
+    session['user_email'] = DEMO_USER_EMAIL
+    session['user_name'] = DEMO_USER_NAME
+    return jsonify({'success': True, 'name': DEMO_USER_NAME, 'email': DEMO_USER_EMAIL})
+
+
 @app.route('/api/logout', methods=['POST'])
 def logout():
     session.clear()
