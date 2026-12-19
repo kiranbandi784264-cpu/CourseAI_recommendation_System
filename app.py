@@ -3,7 +3,7 @@ import json
 import re
 import pandas as pd
 import numpy as np
-from flask import Flask, render_template, request, jsonify, send_from_directory, session
+from flask import Flask, render_template, request, jsonify, send_from_directory, session, redirect
 from werkzeug.security import generate_password_hash, check_password_hash
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
@@ -46,7 +46,7 @@ def home():
 
 @app.route('/static/<path:filename>')
 def serve_static(filename):
-    return send_from_directory('static', filename)
+    return redirect('https://raw.githubusercontent.com/kiranbandi784264-cpu/CourseAI_recommendation_System/main/static/' + filename)
 
 @app.route('/figures/<path:filename>')
 def serve_figure(filename):
