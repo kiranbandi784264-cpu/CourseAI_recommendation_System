@@ -11,7 +11,7 @@ from sklearn.metrics.pairwise import cosine_similarity
 # Job-Skills per-job scorer imported at top (lightweight, no torch)
 from src.models.job_recommendation import get_job_scores
 
-app = Flask(__name__, template_folder='templates', static_folder='static')
+app = Flask(__name__, template_folder='templates', static_folder='static', static_url_path='/assets')
 app.secret_key = os.environ.get('SECRET_KEY', 'courseai-secret-key-2026-change-in-prod')
 
 # ── USER STORE ──────────────────────────────────────────────────────────────
