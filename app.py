@@ -44,6 +44,10 @@ def home():
 
 
 
+@app.route('/static/<path:filename>')
+def serve_static(filename):
+    return send_from_directory('static', filename)
+
 @app.route('/figures/<path:filename>')
 def serve_figure(filename):
     return send_from_directory('figures', filename)
